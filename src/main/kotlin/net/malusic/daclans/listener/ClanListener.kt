@@ -114,6 +114,7 @@ class ClanListener(private val plugin: DaClans) : Listener {
     @EventHandler
     fun onJoin(e: PlayerJoinEvent) {
         if (lastSeenEnabled) plugin.clans.updateLastSeen(e.player.uniqueId)
+        plugin.wars.onJoin(e.player)
     }
 
     @EventHandler

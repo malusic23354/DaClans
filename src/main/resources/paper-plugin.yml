@@ -1,5 +1,5 @@
 name: DaClans
-version: "0.1.4"
+version: "0.1.5"
 main: net.malusic.daclans.DaClans
 loader: net.malusic.daclans.DaClansLoader
 api-version: "1.21.11"
@@ -80,6 +80,10 @@ dependencies:
     PlaceholderAPI:
       load: BEFORE
       required: false
+      join-classpath: true
+    packetevents:
+      load: BEFORE
+      required: true
       join-classpath: true
     CarbonChat:
       load: BEFORE

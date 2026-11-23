@@ -112,6 +112,7 @@ wars:
   threshold: 10
   time: 5m
   limit: 90m
+  glow: red
 
 messages:
   player-only: "<red>Players only."

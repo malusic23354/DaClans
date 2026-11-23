@@ -1,6 +1,14 @@
 package net.malusic.daclans
 
+import com.github.retrooper.packetevents.PacketEvents
+import com.github.retrooper.packetevents.protocol.entity.data.EntityData
+import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
 import net.malusic.daclans.util.TimeFormat
+import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.scheduler.BukkitTask
 import java.util.UUID
@@ -25,6 +33,7 @@ class WarManager(private val plugin: DaClans) {
     private val threshold get() = plugin.config.getInt("wars.threshold", 10)
     private val delayMs get() = TimeFormat.parse(plugin.config.getString("wars.time"), 300_000L)
     private val limitMs get() = TimeFormat.parse(plugin.config.getString("wars.limit"), 5_400_000L)
+    private val glowColor get() = plugin.config.getString("wars.glow")?.let { NamedTextColor.NAMES.value(it.lowercase()) }
 
     fun activeCount(): Int = wars.count { it.active }
 
@@ -42,6 +51,61 @@ class WarManager(private val plugin: DaClans) {
 
     private fun broadcast(ids: Collection<UUID>, key: String, vararg values: Pair<String, String>) {
         ids.forEach { id -> plugin.clans.get(id)?.let { plugin.messages.clan(it, key, *values) } }
+    }
+
+    private fun onlinePlayers(clanIds: Set<UUID>): List<Player> =
+        clanIds.flatMap { plugin.clans.get(it)?.members?.keys.orEmpty() }.mapNotNull { Bukkit.getPlayer(it) }
+
+    private fun flags(target: Player, glow: Boolean): Byte {
+        var f = 0
+        if (target.fireTicks > 0) f = f or 0x01
+        if (target.isSneaking) f = f or 0x02
+        if (target.isSprinting) f = f or 0x08
+        if (target.isInvisible) f = f or 0x20
+        if (glow) f = f or 0x40
+        return f.toByte()
+    }
+
+    private fun sendTeam(viewer: Player, mode: WrapperPlayServerTeams.TeamMode, names: Collection<String>, color: NamedTextColor?) {
+        val info = color?.let {
+            WrapperPlayServerTeams.ScoreBoardTeamInfo(
+                Component.empty(), null, null,
+                WrapperPlayServerTeams.NameTagVisibility.ALWAYS,
+                WrapperPlayServerTeams.CollisionRule.ALWAYS,
+                it,
+                WrapperPlayServerTeams.OptionData.NONE
+            )
+        }
+        PacketEvents.getAPI().playerManager.sendPacket(viewer, WrapperPlayServerTeams(WAR_TEAM, mode, info, names))
+    }
+
+    private fun sendGlow(viewer: Player, target: Player, glow: Boolean) {
+        val data = EntityData(0, EntityDataTypes.BYTE, flags(target, glow))
+        PacketEvents.getAPI().playerManager.sendPacket(viewer, WrapperPlayServerEntityMetadata(target.entityId, listOf(data)))
+    }
+
+    private fun applyGlow(viewerIds: Set<UUID>, enemyIds: Set<UUID>, on: Boolean) {
+        val color = glowColor ?: return
+        val enemies = onlinePlayers(enemyIds)
+        val names = enemies.map { it.name }
+        onlinePlayers(viewerIds).forEach { viewer ->
+            sendTeam(viewer, WrapperPlayServerTeams.TeamMode.REMOVE, emptyList(), null)
+            if (on) {
+                sendTeam(viewer, WrapperPlayServerTeams.TeamMode.CREATE, names, color)
+                enemies.forEach { sendGlow(viewer, it, true) }
+            } else {
+                enemies.forEach { sendGlow(viewer, it, false) }
+            }
+        }
+    }
+
+    fun onJoin(player: Player) {
+        val clan = plugin.clans.ofPlayer(player.uniqueId) ?: return
+        val war = wars.firstOrNull { it.active && (clan.id in it.sideA || clan.id in it.sideB) } ?: return
+        plugin.server.scheduler.runTaskLater(plugin, Runnable {
+            applyGlow(war.sideA, war.sideB, true)
+            applyGlow(war.sideB, war.sideA, true)
+        }, 20L)
     }
 
     fun call(player: Player, clan: Clan, other: Clan) {
@@ -92,6 +156,8 @@ class WarManager(private val plugin: DaClans) {
         war.sideB = side(b) - shared + b.id
         war.active = true
         broadcast(war.sideA + war.sideB, "war-initiated")
+        applyGlow(war.sideA, war.sideB, true)
+        applyGlow(war.sideB, war.sideA, true)
         war.task = plugin.server.scheduler.runTaskLater(plugin, Runnable { timeout(war) }, limitMs / 50L)
     }
 
@@ -107,6 +173,10 @@ class WarManager(private val plugin: DaClans) {
     private fun finish(war: War, winner: UUID?, key: String, resigner: String = "") {
         war.task?.cancel()
         wars -= war
+        if (war.active) {
+            applyGlow(war.sideA, war.sideB, false)
+            applyGlow(war.sideB, war.sideA, false)
+        }
         val winnerName = when (winner) {
             war.caller -> war.callerName
             war.victim -> war.victimName
@@ -119,5 +189,9 @@ class WarManager(private val plugin: DaClans) {
             "clan" to war.callerName, "victim" to war.victimName,
             "winner" to winnerName, "loser" to loserName, "resigner" to resigner
         )
+    }
+
+    companion object {
+        private const val WAR_TEAM = "daclans_war"
     }
 }
