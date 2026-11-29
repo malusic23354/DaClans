@@ -14,7 +14,6 @@ hooks:
   nexo: true
   bountylite: true
   vault: true
-  carbonchat: true
 
 clan:
   name-regex: "[A-Za-z0-9_]{3,16}"
@@ -42,8 +41,6 @@ chat:
   prefix: "[<clan>] "
   clan-format: "<gray>[Clan] <white><player>: <message>"
   ally-format: "<gray>[Ally] <white><player>: <message>"
-  carbon:
-    enabled: true
 
 ranks:
   member:

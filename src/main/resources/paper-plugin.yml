@@ -85,10 +85,6 @@ dependencies:
       load: BEFORE
       required: true
       join-classpath: true
-    CarbonChat:
-      load: BEFORE
-      required: false
-      join-classpath: true
     Vault:
       load: BEFORE
       required: false

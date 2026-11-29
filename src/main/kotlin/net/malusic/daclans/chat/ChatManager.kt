@@ -11,20 +11,9 @@ import java.util.UUID
 class ChatManager(private val plugin: DaClans) {
 
     private var enabled = true
-    private var carbonActive = false
 
     fun reload() {
         enabled = plugin.config.getBoolean("chat.enabled", true)
-        carbonActive = false
-        if (!plugin.config.getBoolean("chat.carbon.enabled", true)) return
-        if (!plugin.hook("carbonchat", "CarbonChat")) return
-        carbonActive = try {
-            CarbonChatHook.register(plugin)
-            true
-        } catch (e: Throwable) {
-            plugin.logger.warning("CarbonChat hook failed: ${e.message}")
-            false
-        }
     }
 
     fun sendClan(player: Player, message: String): Boolean {
@@ -56,8 +45,6 @@ class ChatManager(private val plugin: DaClans) {
         )
         recipients.mapNotNull { plugin.server.getPlayer(it) }.forEach { it.sendMessage(component) }
     }
-
-    fun carbonActive(): Boolean = carbonActive
 
     private fun send(player: Player, clan: Clan, message: String, ally: Boolean): Boolean {
         if (!enabled) {

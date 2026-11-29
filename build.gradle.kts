@@ -26,7 +26,6 @@ dependencies {
     compileOnly("maven.modrinth:HYKaKraK:m78nFxYg")
     compileOnly("com.github.MilkBowl:VaultAPI:1.7.1")
     compileOnly("me.clip:placeholderapi:2.12.3")
-    compileOnly("de.hexaoxi:carbonchat-api:3.0.0-beta.26")
 
     compileOnly("org.xerial:sqlite-jdbc:3.49.1.0")
     compileOnly("com.mysql:mysql-connector-j:26.7.0")
