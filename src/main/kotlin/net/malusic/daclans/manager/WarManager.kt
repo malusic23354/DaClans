@@ -1,10 +1,14 @@
 package net.malusic.daclans
 
 import com.github.retrooper.packetevents.PacketEvents
+import com.github.retrooper.packetevents.event.PacketListenerAbstract
+import com.github.retrooper.packetevents.event.PacketSendEvent
+import com.github.retrooper.packetevents.protocol.packettype.PacketType
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTeams
+import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import net.malusic.daclans.util.TimeFormat
@@ -24,23 +28,55 @@ class WarManager(private val plugin: DaClans) {
         var killsA = 0
         var killsB = 0
         var task: BukkitTask? = null
+        val created = System.currentTimeMillis()
+        var startsAt = 0L
+        var endsAt = 0L
+        val bar: BossBar = BossBar.bossBar(Component.empty(), 1f, BossBar.Color.RED, BossBar.Overlay.PROGRESS)
+        val barViewers = mutableSetOf<UUID>()
     }
 
     private val wars = CopyOnWriteArrayList<War>()
+    private val ticker = plugin.server.scheduler.runTaskTimer(plugin, Runnable { tick() }, 20L, 20L)
+
+    private val glowListener = object : PacketListenerAbstract() {
+        override fun onPacketSend(event: PacketSendEvent) {
+            if (event.packetType != PacketType.Play.Server.ENTITY_METADATA) return
+            val wrapper = WrapperPlayServerEntityMetadata(event)
+            val target = Bukkit.getOnlinePlayers().firstOrNull { it.entityId == wrapper.entityId } ?: return
+            val viewerClan = plugin.clans.ofPlayer(event.user.uuid)?.id ?: return
+            val targetClan = plugin.clans.ofPlayer(target.uniqueId)?.id ?: return
+            if (!rivals(viewerClan, targetClan)) return
+            wrapper.setEntityMetadata(wrapper.entityMetadata.map { data ->
+                if (data.index == 0 && data.type == EntityDataTypes.BYTE)
+                    EntityData(0, EntityDataTypes.BYTE, ((data.value as Byte).toInt() or 0x40).toByte())
+                else data
+            })
+        }
+    }
+
+    init {
+        PacketEvents.getAPI().eventManager.registerListener(glowListener)
+    }
 
     private val killsToWin get() = plugin.config.getInt("wars.kills", 100).coerceAtLeast(1)
     private val allowAlly get() = plugin.config.getBoolean("wars.allowally", true)
     private val threshold get() = plugin.config.getInt("wars.threshold", 10)
     private val delayMs get() = TimeFormat.parse(plugin.config.getString("wars.time"), 300_000L)
     private val limitMs get() = TimeFormat.parse(plugin.config.getString("wars.limit"), 5_400_000L)
-    private val glowColor get() = plugin.config.getString("wars.glow")?.let { NamedTextColor.NAMES.value(it.lowercase()) }
+    private val bossbarOn get() = plugin.config.getBoolean("wars.bossbar.enabled", true)
+    private val actionbarOn get() = plugin.config.getBoolean("wars.actionbar.enabled", true)
+    private val barColor get() = plugin.config.getString("wars.bossbar.color")
+        ?.let { runCatching { BossBar.Color.valueOf(it.uppercase()) }.getOrNull() } ?: BossBar.Color.RED
+    private val glowColor get() =plugin.config.getString("wars.glow")?.let { NamedTextColor.NAMES.value(it.lowercase()) }
 
     fun activeCount(): Int = wars.count { it.active }
 
     fun inWar(clanId: UUID): Boolean = wars.any { it.active && (clanId in it.sideA || clanId in it.sideB) }
 
     fun shutdown() {
-        wars.forEach { it.task?.cancel() }
+        ticker.cancel()
+        PacketEvents.getAPI().eventManager.unregisterListener(glowListener)
+        wars.forEach { it.task?.cancel(); hideBar(it) }
         wars.clear()
     }
 
@@ -117,6 +153,7 @@ class WarManager(private val plugin: DaClans) {
             else -> {
                 val war = War(clan.id, other.id, clan.name, other.name)
                 wars += war
+                war.startsAt = System.currentTimeMillis() + delayMs
                 val minutes = ceil(delayMs / 60_000.0).toInt().toString()
                 broadcast(side(clan) + side(other), "war-called", "clan" to clan.name, "victim" to other.name, "time" to minutes)
                 war.task = plugin.server.scheduler.runTaskLater(plugin, Runnable { start(war) }, delayMs / 50L)
@@ -155,6 +192,8 @@ class WarManager(private val plugin: DaClans) {
         war.sideA = side(a) - shared + a.id
         war.sideB = side(b) - shared + b.id
         war.active = true
+        hideBar(war)
+        war.endsAt = System.currentTimeMillis() + limitMs
         broadcast(war.sideA + war.sideB, "war-initiated")
         applyGlow(war.sideA, war.sideB, true)
         applyGlow(war.sideB, war.sideA, true)
@@ -173,6 +212,7 @@ class WarManager(private val plugin: DaClans) {
     private fun finish(war: War, winner: UUID?, key: String, resigner: String = "") {
         war.task?.cancel()
         wars -= war
+        hideBar(war)
         if (war.active) {
             applyGlow(war.sideA, war.sideB, false)
             applyGlow(war.sideB, war.sideA, false)
@@ -190,6 +230,55 @@ class WarManager(private val plugin: DaClans) {
             "winner" to winnerName, "loser" to loserName, "resigner" to resigner
         )
     }
+
+    private fun tick() {
+        val now = System.currentTimeMillis()
+        wars.forEach {
+            if (it.active) {
+                if (actionbarOn) showScore(it, now)
+            } else if (bossbarOn) showBar(it, now)
+        }
+    }
+
+    private fun showBar(war: War, now: Long) {
+        val a = plugin.clans.get(war.caller) ?: return
+        val b = plugin.clans.get(war.victim) ?: return
+        val viewers = onlinePlayers(side(a) + side(b))
+        val remaining = (war.startsAt - now).coerceAtLeast(0L)
+        val total = (war.startsAt - war.created).coerceAtLeast(1L)
+        war.bar.name(
+            plugin.messages.component("war-bar", "clan" to war.callerName, "victim" to war.victimName, "time" to TimeFormat.clock(remaining))
+                ?: Component.empty()
+        )
+        war.bar.color(barColor)
+        war.bar.progress((remaining.toFloat() / total).coerceIn(0f, 1f))
+        val ids = viewers.map { it.uniqueId }.toSet()
+        (war.barViewers - ids).forEach { Bukkit.getPlayer(it)?.hideBossBar(war.bar) }
+        viewers.forEach { it.showBossBar(war.bar) }
+        war.barViewers.clear()
+        war.barViewers += ids
+    }
+
+    private fun showScore(war: War, now: Long) {
+        val left = TimeFormat.clock((war.endsAt - now).coerceAtLeast(0L))
+        val needed = killsToWin.toString()
+        fun send(ids: Set<UUID>, own: Int, enemy: Int) {
+            val line = plugin.messages.component(
+                "war-score", "own" to own.toString(), "enemy" to enemy.toString(), "needed" to needed, "time" to left
+            ) ?: return
+            onlinePlayers(ids).forEach { it.sendActionBar(line) }
+        }
+        send(war.sideA, war.killsA, war.killsB)
+        send(war.sideB, war.killsB, war.killsA)
+    }
+
+    private fun hideBar(war: War) {
+        war.barViewers.forEach { Bukkit.getPlayer(it)?.hideBossBar(war.bar) }
+        war.barViewers.clear()
+    }
+
+    private fun rivals(a: UUID, b: UUID): Boolean =
+        wars.any { it.active && ((a in it.sideA && b in it.sideB) || (a in it.sideB && b in it.sideA)) }
 
     companion object {
         private const val WAR_TEAM = "daclans_war"

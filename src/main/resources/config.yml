@@ -113,6 +113,11 @@ wars:
   time: 5m
   limit: 90m
   glow: red
+  bossbar:
+    enabled: true
+    color: red
+  actionbar:
+    enabled: true
 
 messages:
   player-only: "<red>Players only."
@@ -212,3 +217,5 @@ messages:
   war-resigned: "<yellow><resigner> resigned. <winner> wins the war."
   war-won: "<green><winner> won the war against <loser>!"
   war-draw: "<yellow>The war between <clan> and <victim> ended in a draw."
+  war-bar: "<red><clan> vs <victim> starts in <time>"
+  war-score: "<green><own></green><gray>|</gray><red><enemy></red> <gray>/<needed> | time remaining: </gray><white><time></white>"
